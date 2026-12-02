@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Pokémon GO Auto Battle Bot
 Automatically battles Candela in the Great League using the team [any 1st Pokémon, Vaporeon, any 3rd Pokémon]. 
