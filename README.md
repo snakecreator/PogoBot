@@ -89,7 +89,7 @@ Project parameters are managed via config.json. You can tweak the following valu
 pogo-bot/
 ├── .github/
 │   └── workflows/
-│       └── ci.yml	   	   # GitHub Actions CI pipeline
+│       └── ci.yml	   # GitHub Actions CI pipeline
 ├── bot.py             	   # Main execution script 
 ├── config.json        	   # Configuration file for timeouts and click ratios 
 ├── requirements.txt       # Python package dependencies 
@@ -103,7 +103,7 @@ pogo-bot/
 	├── you_win.png 
 	├── checkmark.png 
 	└── training.png
-└── tests/				   # Unit tests (Pytest)
+└── tests/		    # Unit tests (Pytest)
 	├── test_config.py
 	├── test_logic.py
 ```
