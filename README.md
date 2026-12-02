@@ -86,11 +86,16 @@ Project parameters are managed via config.json. You can tweak the following valu
 
 ## Project structure
 ```text
-├── bot.py             # Main execution script 
-├── config.json        # Configuration file for timeouts and click ratios 
-├── requirements.txt   # Python package dependencies 
-├── .gitignore         # Files excluded from version control 
-└── templates/         # Reference images for OpenCV template matching 
+pogo-bot/
+├── .github/
+│   └── workflows/
+│       └── ci.yml	   	   # GitHub Actions CI pipeline
+├── bot.py             	   # Main execution script 
+├── config.json        	   # Configuration file for timeouts and click ratios 
+├── requirements.txt       # Python package dependencies 
+├── requirements-dev.txt   # Development & testing dependencies
+├── .gitignore         	   # Files excluded from version control 
+└── templates/             # Reference images for OpenCV template matching 
 	├── candela_icon.png
 	├── battle_btn.png 
 	├── great_league.png 
@@ -98,7 +103,7 @@ Project parameters are managed via config.json. You can tweak the following valu
 	├── you_win.png 
 	├── checkmark.png 
 	└── training.png
-└── tests/
+└── tests/				   # Unit tests (Pytest)
 	├── test_config.py
 	├── test_logic.py
 ```
