@@ -1,15 +1,15 @@
 # PogoBot - Pokémon GO Auto Battle Bot
-An automated Python-based bot that battles Candela in the Great League in Pokémon GO using Android Debug Bridge (ADB) and OpenCV template matching.
+An automated Python-based bot that battles Candela in the Great League in Pokémon GO via ADB (Android Debug Bridge) using a custom-trained YOLO11 Nano  object detection model:
 
 ## Features
 
 * **Fully Automated Battles:** Seamlessly navigates through battle selection menus, initiates the battle and performs attacks.
-* **Smart Team Switching:** Automatically swaps to the 2nd party slot at the start of the battle (configured for Vaporeon).
-* **Computer Vision:** Utilizes OpenCV template matching for reliable UI detection across different devices.
+* **YOLO11 Object Detection:** Recognizes 8 in-game UI elements across varying screen resolutions.
+* **Party Validation & Smart Switching:** Verifies that Vaporeon is placed in the 2nd party slot before starting the battle, then swaps to it immediately at battle start.
 * **Flexible Execution:** Supports running for a specific number of fights, a defined duration in minutes, or indefinitely.
 * **Cross-Platform:** Works on Windows, macOS and Linux.
 
----
+## Prerequisites
 
 Before running the bot, ensure you have the following installed and configured:
 1. **Python 3.8+**
@@ -26,7 +26,7 @@ Before running the bot, ensure you have the following installed and configured:
 1. **Clone the repository:**
 ```bash
 git clone https://github.com/snakecreator/PogoBot.git
-cd PogoBot.git
+cd PogoBot
 ```
 
 Create and activate a virtual environment (venv):
@@ -78,7 +78,7 @@ Project parameters are managed via config.json. You can tweak the following valu
   "timeout_seconds": 30, 
   "click_interval_seconds": 0.04,
   "battle_duration_seconds": 55,
-  "opencv_threshold": 0.80,
+  "yolo_confidence": 0.18,
   "ratio_attack": [0.501, 0.805],
   "ratio_switch_slot2": [0.898, 0.607]
 }
@@ -86,35 +86,28 @@ Project parameters are managed via config.json. You can tweak the following valu
 
 ## Project structure
 ```text
-pogo-bot/
+PogoBot/
 ├── .github/
 │   └── workflows/
-│       └── ci.yml	   # GitHub Actions CI pipeline
-├── bot.py             	   # Main execution script 
-├── config.json        	   # Configuration file for timeouts and click ratios 
-├── requirements.txt       # Python package dependencies 
-├── requirements-dev.txt   # Development & testing dependencies
-├── .gitignore         	   # Files excluded from version control 
-└── templates/             # Reference images for OpenCV template matching 
-	├── candela_icon.png
-	├── battle_btn.png 
-	├── great_league.png 
-	├── use_this_party.png 
-	├── you_win.png 
-	├── checkmark.png 
-	└── training.png
-└── tests/		    # Unit tests (Pytest)
-	├── test_config.py
-	├── test_logic.py
+│       └── ci.yml           # GitHub Actions CI pipeline
+├── models/
+│   └── pogo_yolo.pt         # Custom-trained YOLO11n model weights (8 classes)
+├── tests/
+│   ├── test_config.py       # Configuration and model file validation
+│   └── test_logic.py        # Unit tests 
+├── bot.py                   # Main program
+├── config.json              # Customizable thresholds, timeouts, and relative screen ratios
+├── LICENSE                  # Project license
+├── requirements.txt         # Core Python dependencies
+├── requirements-dev.txt     # Development & testing dependencies
+└── .gitignore               # Files excluded from version control
 ```
 ## Troubleshooting & Custom Templates
 
 If the bot struggles to recognize UI elements or fails to switch Pokémon on your device:
-1. **Resolution & Language Differences:** The provided templates were captured on a specific screen resolution. If your device has a different aspect ratio, OpenCV template matching might fail.
-2. **Replacing Template Images:** 
-* Take a screenshot of your own phone screen during the relevant battle step.   
-* Crop the specific UI element (e.g., Candela icon, Battle button, or your specific 2nd slot Pokémon/Vaporeon) using an image editor   
-* Save the cropped image into the `templates/` folder using the exact same file name, replacing the default template.
+1. **UI Elements Not Detected:** On tall phone aspect ratios (e.g. 20:9), small icons like candela_icon may score around 0.20–0.30 confidence. Lower "yolo_confidence" in config.json (e.g. to 0.15–0.18).
+2. **Bot Triggers Charged Attack or Misses Shields:** Adjust the Y value of "ratio_attack" in config.json (typically between 0.70 and 0.76) so taps land just above the Charged Attack circles where the Shield button appears.
+3. **Wrong Pokémon Selected:** Ensure Vaporeon is placed in the center (2nd) slot of your Great League team (the rest of the team doesn't matter).
 
 ## Disclaimer
 
@@ -129,7 +122,7 @@ The project includes automated unit tests (`pytest`), a code quality linter (`ru
 To run tests locally, install the additional test packages:
 
 ```bash
-pip install -r requirements-dev.txt
+python -m pip install -r requirements-dev.txt
 ```
 
 ### 2. Running Unit Tests
@@ -137,7 +130,7 @@ pip install -r requirements-dev.txt
 All tests are located in the `tests/` directory and utilize mocking (`unittest.mock`), meaning they do not require a phone to be connected:
 
 ```bash
-pytest
+python -m pytest
 ```
 
 ### 3. Checking Code Quality and Security
@@ -153,3 +146,7 @@ Scanning for vulnerabilities in libraries:
 ```bash
 pip-audit
 ```
+
+## License
+
+This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
