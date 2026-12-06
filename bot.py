@@ -1,13 +1,14 @@
 """
 Pokémon GO Auto Battle Bot
 Automatically battles Candela in the Great League using the team [any 1st Pokémon, Vaporeon, any 3rd Pokémon]. 
+Checks if Vaporeon is in the appropriate slot before starting the battle.
 Switches to the 2nd slot at the start of the battle.
 
 HOW TO RUN:
-python3 bot.py                     # battle indefinitely
-python3 bot.py --fights 50         # stop after 50 battles
-python3 bot.py --minutes 120       # stop after 2 hours
-python3 bot.py --help              # shows usage 
+python bot.py                     # battle indefinitely
+python bot.py --fights 50         # stop after 50 battles
+python bot.py --minutes 120       # stop after 2 hours
+python bot.py --help              # shows usage 
 """
 
 import argparse
@@ -15,14 +16,17 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime
 
 import cv2
+from ultralytics import YOLO
 
 # ── Configuration ─────────────────────────────────────────────────────────────
 
-TEMPLATES_DIR = os.path.join(os.path.dirname(__file__), "templates")
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+MODEL_PATH = os.path.join(BASE_DIR, "models", "pogo_yolo.pt")
 SCREENSHOT_PATH = os.path.join(os.path.dirname(__file__), "pogo_screen.png")
 CONFIG_PATH = os.path.join(os.path.dirname(__file__), "config.json")
 
@@ -38,16 +42,17 @@ CLICK_INTERVAL = CONFIG["click_interval_seconds"]
 # Assumed maximum duration of a single battle (seconds)
 BATTLE_DURATION = CONFIG["battle_duration_seconds"]
 
-# OpenCV template matching confidence threshold (0.0 - 1.0)
-THRESHOLD = CONFIG["opencv_threshold"]
+# YOLO detection confidence threshold (0.0 - 1.0)
+CONFIDENCE = CONFIG.get("yolo_confidence", 0.60)
 
 # Relative tap coordinates on the screen (X%, Y%)
 RATIO_ATTACK = tuple(CONFIG["ratio_attack"])               # Bottom-center (attack and shield)
 RATIO_SWITCH_SLOT2 = tuple(CONFIG["ratio_switch_slot2"])   # Right side (switch to 2nd slot)
 
-# Global variables for screen dimensions (calculated dynamically at bot startup)
+# Global variables for screen dimensions and YOLO model
 SCREEN_W = 0
 SCREEN_H = 0
+MODEL = None
 
 def get_screen_resolution():
     """Retrieves screen width and height of the connected phone via ADB."""
@@ -74,7 +79,8 @@ def tap(x, y):
     """Taps on point (x, y) on the phone screen."""
     subprocess.run(
         ["adb", "shell", "input", "tap", str(x), str(y)],
-        check=False, stderr=subprocess.DEVNULL,
+        check=False, 
+        stderr=subprocess.DEVNULL,
     )
 
 def tap_ratio(ratio_x, ratio_y):
@@ -83,57 +89,79 @@ def tap_ratio(ratio_x, ratio_y):
     y = int(SCREEN_H * ratio_y)
     tap(x, y)
 
-# ── OpenCV ────────────────────────────────────────────────────────────────────
-def find_template(screen, template_name):
+# ── YOLO Object Detection ─────────────────────────────────────────────────────
+def find_object(screen, target_class, conf_threshold=CONFIDENCE):
     """
-    Searches for a template image on screen.
-    Returns (score, x, y) of the center of the found element.
+    Runs YOLO inference on the screen image to find target_class.
+    Returns (confidence, cx, cy) of the best matching detection, or (0.0, 0, 0).
     """
-    path = os.path.join(TEMPLATES_DIR, template_name)
-    template = cv2.imread(path)
-    if template is None:
-        raise FileNotFoundError(f"Template image not found: {path}")
+    if screen is None:
+        return 0.0, 0, 0
 
-    # Ensure both images share the same color space format
-    if screen.shape[2] != template.shape[2]:
-        template = cv2.cvtColor(template, cv2.COLOR_BGRA2BGR)
-    screen = cv2.cvtColor(screen, cv2.COLOR_BGRA2BGR)
+    results = MODEL.predict(screen, conf=conf_threshold, verbose=False)
+    best_conf = 0.0
+    best_cx, best_cy = 0, 0
 
-    result = cv2.matchTemplate(screen, template, cv2.TM_CCOEFF_NORMED)
-    _, max_val, _, max_loc = cv2.minMaxLoc(result)
+    for box in results[0].boxes:
+        cls_id = int(box.cls[0])
+        cls_name = MODEL.names[cls_id]
+        conf = float(box.conf[0])
 
-    h, w = template.shape[:2]
-    cx = max_loc[0] + w // 2
-    cy = max_loc[1] + h // 2
-    return max_val, cx, cy
+        if cls_name == target_class and conf > best_conf:
+            x1, y1, x2, y2 = box.xyxy[0].tolist()
+            best_conf = conf
+            best_cx = int((x1 + x2) / 2)
+            best_cy = int((y1 + y2) / 2)
+
+    return best_conf, best_cx, best_cy
 
 
-def wait_for(template_name, timeout=TIMEOUT, threshold=THRESHOLD):
+def verify_vaporeon_slot2(screen):
     """
-    Waits for a template image to appear on screen.
+    Checks if 'vaporeon_icon' is present in the middle column (2nd party slot).
+    """
+    conf, cx, cy = find_object(screen, "vaporeon_icon")
+    if conf < CONFIDENCE:
+        log("  Vaporeon not detected on party selection screen!")
+        return False
+
+    rel_x = cx / SCREEN_W
+    log(f"  Found vaporeon_icon (conf={conf:.2f}) @ rel_x={rel_x:.2f} ({cx}, {cy})")
+
+    # Slot 2 sits in the center column of the 3-Pokemon party screen
+    if 0.35 <= rel_x <= 0.65:
+        return True
+
+    log(f"  ERROR: Vaporeon is not in the 2nd slot (rel_x={rel_x:.2f}, expected 0.35-0.65)")
+    return False
+
+
+def wait_for(target_class, timeout=TIMEOUT, conf_threshold=CONFIDENCE):
+    """
+    Waits for a YOLO class to appear on screen.
     Returns (x, y) coordinates or None if timed out.
     """
-    log(f"  Waiting for: {template_name}")
+    log(f"  Waiting for: {target_class}")
     start = time.time()
     while time.time() - start < timeout:
         screen = screenshot()
-        val, cx, cy = find_template(screen, template_name)
-        if val >= threshold:
-            log(f"  Found {template_name} (score={val:.2f}) @ ({cx}, {cy})")
+        conf, cx, cy = find_object(screen, target_class, conf_threshold)
+        if conf >= conf_threshold:
+            log(f"  Found {target_class} (conf={conf:.2f}) @ ({cx}, {cy})")
             return cx, cy
-        time.sleep(0.5)
-    log(f"  TIMEOUT: {template_name} not found after {timeout}s")
+        time.sleep(0.4)
+    log(f"  TIMEOUT: {target_class} not found after {timeout}s")
     return None
 
 
-def wait_and_tap(template_name, timeout=TIMEOUT, delay_after=0.5):
+def wait_and_tap(target_class, timeout=TIMEOUT, delay_after=0.5):
     """
     Waits for an element and taps it. Returns True if successful.
     """
-    pos = wait_for(template_name, timeout)
+    pos = wait_for(target_class, timeout)
     if pos is None:
         return False
-    time.sleep(0.1)  # brief pause before tapping
+    time.sleep(0.1)
     tap(*pos)
     time.sleep(delay_after)
     return True
@@ -151,27 +179,36 @@ def run_single_battle(number):
 
     # 1. Tap Candela icon
     log("Step 1: Candela")
-    if not wait_and_tap("candela_icon.png", delay_after=1.0):
+    if not wait_and_tap("candela_icon", delay_after=1.0):
         log("ERROR: Candela not found. Are you on the starting screen?")
         return False
 
     # 2. Tap BATTLE button
     log("Step 2: BATTLE")
-    if not wait_and_tap("battle_btn.png", delay_after=1.0):
+    if not wait_and_tap("battle_btn", delay_after=1.0):
         log("ERROR: BATTLE button not found")
         return False
 
     # 3. Tap Great League
     log("Step 3: Great League")
-    if not wait_and_tap("great_league.png", delay_after=1.0):
+    if not wait_and_tap("great_league", delay_after=1.0):
         log("ERROR: Great League option not found")
         return False
 
-    # 4. Tap USE THIS PARTY
-    log("Step 4: USE THIS PARTY")
-    if not wait_and_tap("use_this_party.png", delay_after=2.0):
+    # 4. Verify Vaporeon in Slot 2 and tap USE THIS PARTY
+    log("Step 4: Verifying Vaporeon (Slot 2) & USE THIS PARTY")
+    party_pos = wait_for("use_this_party")
+    if party_pos is None:
         log("ERROR: USE THIS PARTY button not found")
         return False
+    screen = screenshot()
+    if not verify_vaporeon_slot2(screen):
+        log("ERROR: Team validation failed (Vaporeon missing from 2nd slot)")
+        return False
+
+    time.sleep(0.1)
+    tap(*party_pos)
+    time.sleep(2.0)
 
     # 5. Switch to Vaporeon (tap slot 2 repeatedly for 3s)
     log("Step 5: Switching to Vaporeon")
@@ -181,30 +218,63 @@ def run_single_battle(number):
         tap_ratio(*RATIO_SWITCH_SLOT2)
         time.sleep(0.04)
 
-    # 6. Tap repeatedly for the duration of the battle
-    log(f"Step 6: Tapping for {BATTLE_DURATION}s")
+# 6. Tap repeatedly via persistent ADB shell while scanning for YOU WIN in background
+    log(f"Step 6: Tapping & scanning for YOU WIN (max {BATTLE_DURATION}s)")
     battle_end_time = time.time() + BATTLE_DURATION
-    start_searching_win = time.time() + 50  # start looking for YOU WIN after 50s
+    win_event = threading.Event()
 
-    while time.time() < battle_end_time:
-        tap_ratio(*RATIO_ATTACK)
-        if time.time() > start_searching_win:
+    def scan_for_win():
+        time.sleep(25.0) # the battle takes at least 25 s
+        win_hits = 0
+        while not win_event.is_set() and time.time() < battle_end_time:
             screen = screenshot()
-            val, _cx, _cy = find_template(screen, "you_win.png")
-            if val >= THRESHOLD:
-                log("YOU WIN detected!")
-                break
-        time.sleep(CLICK_INTERVAL)
+            conf, _cx, _cy = find_object(screen, "you_win", conf_threshold=0.65)
+            if conf >= 0.65:
+                win_hits += 1
+                log(f"YOU WIN candidate ({win_hits}/2, conf={conf:.2f})")
+                if win_hits >= 2:
+                    log("YOU WIN confirmed!")
+                    win_event.set()
+                    return
+            else:
+                win_hits = 0
+            time.sleep(1.0)
+
+    scanner_thread = threading.Thread(target=scan_for_win, daemon=True)
+    scanner_thread.start()
+
+    atk_x = int(SCREEN_W * RATIO_ATTACK[0])
+    atk_y = int(SCREEN_H * RATIO_ATTACK[1])
+    tap_cmd = f"input tap {atk_x} {atk_y}\n".encode()
+
+    adb_proc = subprocess.Popen(
+        ["adb", "shell"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+    try:
+        while time.time() < battle_end_time and not win_event.is_set():
+            if adb_proc.stdin:
+                adb_proc.stdin.write(tap_cmd)
+                adb_proc.stdin.flush()
+            time.sleep(0.1)  
+    finally:
+        win_event.set()
+        if adb_proc.stdin:
+            adb_proc.stdin.close()
+        adb_proc.terminate()
 
     # 7. Tap checkmark
     log("Step 7: Confirming YOU WIN")
-    if not wait_and_tap("checkmark.png", timeout=15, delay_after=2.0):
+    if not wait_and_tap("checkmark", timeout=15, delay_after=2.0):
         log("ERROR: Checkmark not found")
         return False
 
     # 8. Wait for return to starting screen
     log("Step 8: Waiting for starting screen")
-    if wait_for("training.png", timeout=10) is None:
+    if wait_for("training", timeout=10) is None:
         log("WARNING: Starting screen did not appear, continuing anyway")
 
     log(f"Battle #{number} completed successfully!")
@@ -217,6 +287,9 @@ def main():
     parser.add_argument("--minutes", type=int, default=0,
                         help="Runtime duration in minutes (0 = infinite)")
     args = parser.parse_args()
+    if not os.path.exists(MODEL_PATH):
+        print(f"ERROR: YOLO model not found at {MODEL_PATH}")
+        sys.exit(1)
 
     # Check ADB connection
     result = subprocess.run(["adb", "devices"], check=False, capture_output=True, text=True)
@@ -225,9 +298,12 @@ def main():
         print("Run: adb devices")
         sys.exit(1)
 
-    global SCREEN_W, SCREEN_H
+    global SCREEN_W, SCREEN_H, MODEL
     SCREEN_W, SCREEN_H = get_screen_resolution()
     log(f"Detected screen resolution: {SCREEN_W}x{SCREEN_H}")
+
+    log(f"Loading YOLO model from {MODEL_PATH}...")
+    MODEL = YOLO(MODEL_PATH)
 
     log("Bot started!")
     if args.fights:
@@ -272,7 +348,7 @@ def main():
 
     # Summary
     total_time = int(time.time() - start_time)
-    log("═══ Summary ═══")
+    log("=== Summary ===")
     log(f"Fights: {fight_number}")
     log(f"Time: {total_time // 60}m {total_time % 60}s")
 

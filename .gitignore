@@ -1,4 +1,4 @@
-#virual system and python temp files
+#virtual system and python temp files
 venv/
 __pycache__/
 *.pyc
@@ -19,3 +19,9 @@ Thumbs.db
 
 # pytest cache
 .pytest_cache/
+
+# YOLO dataset and training outputs
+dataset/
+runs/
+*.pt
+!models/pogo_yolo.pt

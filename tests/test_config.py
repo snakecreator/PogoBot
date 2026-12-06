@@ -1,7 +1,9 @@
 import json
 import os
 
-CONFIG_PATH = os.path.join(os.path.dirname(__file__), "..", "config.json")
+ROOT_DIR = os.path.join(os.path.dirname(__file__), "..")
+CONFIG_PATH = os.path.join(ROOT_DIR, "config.json")
+MODEL_PATH = os.path.join(ROOT_DIR, "models", "pogo_yolo.pt")
 
 
 def test_config_file_exists():
@@ -18,7 +20,7 @@ def test_config_json_structure():
         "timeout_seconds",
         "click_interval_seconds",
         "battle_duration_seconds",
-        "opencv_threshold",
+        "yolo_confidence",
         "ratio_attack",
         "ratio_switch_slot2",
     ]
@@ -40,27 +42,8 @@ def test_config_ratios_validation():
         assert 0.0 <= coords[0] <= 1.0, f"{key}[0] must be in range of 0.0-1.0"
         assert 0.0 <= coords[1] <= 1.0, f"{key}[1] must be in range of 0.0-1.0"
 
-
-def test_templates_directory():
-    """Checks if the templates/ directory exists and contains all the necessary images"""
-    templates_dir = os.path.join(os.path.dirname(__file__), "..", "templates")
-    
-    assert os.path.exists(templates_dir), "The templates/ does not exist!"
-    assert os.path.isdir(templates_dir), "templates is not a directory!"
-    
-    # List of templates required for bot.py 
-    required_templates = [
-        "candela_icon.png",
-        "battle_btn.png",
-        "great_league.png",
-        "use_this_party.png",
-        "you_win.png",
-        "checkmark.png",
-        "training.png"
-    ]
-    
-    existing_files = os.listdir(templates_dir)
-    assert len(existing_files) > 0, "The templates/ directory is empty!"
-    
-    for template in required_templates:
-        assert template in existing_files, f"Missing template file: {template}"
+def test_yolo_model_exists():
+    """Checks if the trained YOLO model file exists and is not empty"""
+    assert os.path.exists(MODEL_PATH), f"Trained YOLO model not found at {MODEL_PATH}!"
+    assert os.path.isfile(MODEL_PATH), "pogo_yolo.pt is not a regular file!"
+    assert os.path.getsize(MODEL_PATH) > 0, "pogo_yolo.pt is empty!"
